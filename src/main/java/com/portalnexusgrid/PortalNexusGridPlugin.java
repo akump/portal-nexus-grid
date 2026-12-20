@@ -46,6 +46,8 @@ public class PortalNexusGridPlugin extends Plugin
 	/** Redraws the Teleport/Scry buttons: the proc itself, and the client script that wraps it. */
 	private static final int PROC_TELENEXUS_OPTIONS = 2680;
 	private static final int SCRIPT_TELENEXUS_OPTIONS = 2679;
+	/** Sets the model of the portal in the window, which also happens whenever the mode changes. */
+	private static final int PROC_POH_NEXUS_MODEL = 2663;
 	/** 0 = Teleport mode, 1 = Scry mode. */
 	private static final int VARBIT_NEXUS_MODE = 6671;
 
@@ -183,8 +185,10 @@ public class PortalNexusGridPlugin extends Plugin
 	@Subscribe
 	public void onScriptPostFired(ScriptPostFired event)
 	{
-		// The game recreates the mode buttons at their old positions whenever the mode changes.
-		if (event.getScriptId() == PROC_TELENEXUS_OPTIONS && !headerRestore.isEmpty())
+		// The game recreates the mode buttons at their old positions, and shows the portal again,
+		// whenever the mode changes.
+		final int script = event.getScriptId();
+		if ((script == PROC_TELENEXUS_OPTIONS || script == PROC_POH_NEXUS_MODEL) && !headerRestore.isEmpty())
 		{
 			layoutHeaderControls();
 		}
@@ -493,11 +497,15 @@ public class PortalNexusGridPlugin extends Plugin
 		final Widget box = client.getWidget(InterfaceID.TelenexusTeleport.OPTIONS_FRAME);
 		final Widget layer = client.getWidget(InterfaceID.TelenexusTeleport.OPTIONS_LAYER);
 		final Widget scryHouse = client.getWidget(InterfaceID.TelenexusTeleport.SCRY_PORTAL);
-		if (content == null || box == null || layer == null || scryHouse == null)
+		final Widget portal = client.getWidget(InterfaceID.TelenexusTeleport.NEXUS_MODEL);
+		if (content == null || box == null || layer == null || scryHouse == null || portal == null)
 		{
 			return;
 		}
 
+		saveGeometry(portal);
+		final int portalModel = portal.getModelId();
+		headerRestore.add(() -> portal.setModelId(portalModel));
 		saveGeometry(scryHouse);
 		final int scryAlignment = scryHouse.getXTextAlignment();
 		headerRestore.add(() -> scryHouse.setXTextAlignment(scryAlignment));
@@ -552,18 +560,37 @@ public class PortalNexusGridPlugin extends Plugin
 		layoutToggleButton(layer.getChild(0), layer.getChild(2), "Teleport", 0, TELEPORT_BUTTON_W);
 		layoutToggleButton(layer.getChild(1), layer.getChild(3), "Scry", SCRY_BUTTON_X, SCRY_BUTTON_W);
 
-		// The game blanks this link in Teleport mode
+		final boolean scry = client.getVarbitValue(VARBIT_NEXUS_MODE) == 1;
 		final Widget scryHouse = client.getWidget(InterfaceID.TelenexusTeleport.SCRY_PORTAL);
 		if (scryHouse != null)
 		{
-			scryHouse.setText(client.getVarbitValue(VARBIT_NEXUS_MODE) == 1 ? "Scry house portal" : "");
+			scryHouse.setText(scry ? "Scry house portal" : "");
 			scryHouse.setXTextAlignment(WidgetTextAlignment.RIGHT);
-			scryHouse.setOriginalX(SCRY_HOUSE_X);
-			scryHouse.setOriginalY(TOGGLE_Y);
-			scryHouse.setOriginalWidth(SCRY_HOUSE_W);
-			scryHouse.setOriginalHeight(TOGGLE_H);
-			scryHouse.revalidate();
+			placeScryHouse(scryHouse);
 		}
+
+		// The link's text is only a caption for the portal behind it, which is what gets clicked.
+		// So put the portal behind the link here too, without its model.
+		final Widget portal = client.getWidget(InterfaceID.TelenexusTeleport.NEXUS_MODEL);
+		if (portal != null)
+		{
+			portal.setModelId(-1);
+			portal.setXPositionMode(WidgetPositionMode.ABSOLUTE_LEFT);
+			portal.setYPositionMode(WidgetPositionMode.ABSOLUTE_TOP);
+			portal.setWidthMode(WidgetSizeMode.ABSOLUTE);
+			portal.setHeightMode(WidgetSizeMode.ABSOLUTE);
+			placeScryHouse(portal);
+			portal.setHidden(!scry);
+		}
+	}
+
+	private static void placeScryHouse(Widget w)
+	{
+		w.setOriginalX(SCRY_HOUSE_X);
+		w.setOriginalY(TOGGLE_Y);
+		w.setOriginalWidth(SCRY_HOUSE_W);
+		w.setOriginalHeight(TOGGLE_H);
+		w.revalidate();
 	}
 
 	private static void layoutToggleButton(Widget radio, Widget label, String text, int x, int width)
