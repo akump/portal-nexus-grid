@@ -75,13 +75,17 @@ public class PortalNexusGridPlugin extends Plugin
 	private static final int TELEPORT_BUTTON_W = 72;
 	private static final int SCRY_BUTTON_X = 82;
 	private static final int SCRY_BUTTON_W = 48;
-	/** The "scry house portal" link, between the title and the close button. */
+	/** The "scry house portal" button, between the title and the close button. */
 	private static final int SCRY_HOUSE_X = 335;
-	private static final int SCRY_HOUSE_W = 115;
+	private static final int SCRY_HOUSE_W = 112;
 
 	// Colours, matched to the Ornate Jewellery Box
 	private static final int PANEL_FILL = 0x3e372d;
 	private static final int PANEL_BORDER = 0x100e0b;
+	private static final int BUTTON_FILL = 0x5a4f40;
+	private static final int BUTTON_HOVER_FILL = 0x6e6150;
+	private static final int BUTTON_LIGHT_EDGE = 0x84765f;
+	private static final int BUTTON_DARK_EDGE = 0x3a3229;
 	private static final int NAME_COLOR = 0xff981f;
 	private static final int WILDERNESS_COLOR = 0xff4040;
 	private static final int HOVER_TEXT_COLOR = 0xffffff;
@@ -321,6 +325,10 @@ public class PortalNexusGridPlugin extends Plugin
 			hideVanilla(MODE_TOGGLE_WIDGETS);
 		}
 		moveControlsToHeader();
+		if (client.getVarbitValue(VARBIT_NEXUS_MODE) == 1 && !headerRestore.isEmpty())
+		{
+			addScryHouseButton(frame);
+		}
 
 		final GridLayout layout = GridLayout.fit(rowCounts, frame.getWidth(), frame.getHeight());
 		final int colW = layout.columnWidth;
@@ -507,8 +515,8 @@ public class PortalNexusGridPlugin extends Plugin
 		final int portalModel = portal.getModelId();
 		headerRestore.add(() -> portal.setModelId(portalModel));
 		saveGeometry(scryHouse);
-		final int scryAlignment = scryHouse.getXTextAlignment();
-		headerRestore.add(() -> scryHouse.setXTextAlignment(scryAlignment));
+		final int scryColor = scryHouse.getTextColor();
+		headerRestore.add(() -> scryHouse.setTextColor(scryColor));
 		saveGeometry(content);
 		saveGeometry(box);
 		saveGeometry(layer);
@@ -565,7 +573,7 @@ public class PortalNexusGridPlugin extends Plugin
 		if (scryHouse != null)
 		{
 			scryHouse.setText(scry ? "Scry house portal" : "");
-			scryHouse.setXTextAlignment(WidgetTextAlignment.RIGHT);
+			scryHouse.setTextColor(NAME_COLOR);
 			placeScryHouse(scryHouse);
 		}
 
@@ -582,6 +590,44 @@ public class PortalNexusGridPlugin extends Plugin
 			placeScryHouse(portal);
 			portal.setHidden(!scry);
 		}
+	}
+
+	/** Draws a raised button behind the "scry house portal" link. The link and portal on top handle the click. */
+	private void addScryHouseButton(Widget frame)
+	{
+		final Widget content = client.getWidget(InterfaceID.TelenexusTeleport.CONTENT);
+		// The link is placed in the content layer, which is centered in the frame and a little narrower
+		final int x = SCRY_HOUSE_X + (frame.getWidth() - content.getWidth()) / 2;
+		final int y = TOGGLE_Y;
+		final int w = SCRY_HOUSE_W;
+		final int h = TOGGLE_H;
+
+		final Widget hover = rectangle(frame, x, y, w, h, PANEL_BORDER);
+		rectangle(frame, x + 1, y + 1, w - 2, h - 2, BUTTON_DARK_EDGE);
+		rectangle(frame, x + 1, y + 1, w - 3, h - 3, BUTTON_LIGHT_EDGE);
+		final Widget face = rectangle(frame, x + 2, y + 2, w - 4, h - 4, BUTTON_FILL);
+
+		hover.setHasListener(true);
+		hover.setOnMouseOverListener((JavaScriptCallback) ev -> colorScryHouse(face, BUTTON_HOVER_FILL, HOVER_TEXT_COLOR));
+		hover.setOnMouseLeaveListener((JavaScriptCallback) ev -> colorScryHouse(face, BUTTON_FILL, NAME_COLOR));
+	}
+
+	private void colorScryHouse(Widget face, int fill, int text)
+	{
+		face.setTextColor(fill);
+		final Widget scryHouse = client.getWidget(InterfaceID.TelenexusTeleport.SCRY_PORTAL);
+		if (scryHouse != null)
+		{
+			scryHouse.setTextColor(text);
+		}
+	}
+
+	private Widget rectangle(Widget parent, int x, int y, int w, int h, int color)
+	{
+		final Widget rectangle = make(parent, WidgetType.RECTANGLE, x, y, w, h);
+		rectangle.setFilled(true);
+		rectangle.setTextColor(color);
+		return rectangle;
 	}
 
 	private static void placeScryHouse(Widget w)
