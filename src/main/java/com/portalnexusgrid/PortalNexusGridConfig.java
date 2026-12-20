@@ -63,4 +63,15 @@ public interface PortalNexusGridConfig extends Config
 	{
 		return false;
 	}
+
+	@ConfigItem(
+		keyName = "highlightRoute",
+		name = "Highlight Shortest Path",
+		description = "Highlight the destination the path shown by the Shortest Path plugin goes through",
+		position = 6
+	)
+	default boolean highlightRoute()
+	{
+		return true;
+	}
 }

@@ -1,13 +1,35 @@
-.gradle
-build
+# Gradle
+.gradle/
+build/
+
+# IDE build output (Eclipse / VS Code Java)
+bin/
+
+# IntelliJ
 .idea/
+*.iml
+*.ipr
+*.iws
+out/
+
+# Eclipse
 .project
 .settings/
 .classpath
+
+# NetBeans
 nbactions.xml
 nb-configuration.xml
 nbproject/
-*.class
-bin/
+
+# VS Code
 .vscode/
+
+# OS
+.DS_Store
+
+# Logs
+*.log
+
+# Local tooling
 .github/modernize/

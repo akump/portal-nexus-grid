@@ -8,10 +8,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.function.ToIntFunction;
 import javax.inject.Inject;
-import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.FontID;
 import net.runelite.api.FontTypeFace;
@@ -27,18 +25,19 @@ import net.runelite.api.widgets.WidgetTextAlignment;
 import net.runelite.api.widgets.WidgetType;
 import net.runelite.client.callback.ClientThread;
 import net.runelite.client.config.ConfigManager;
+import net.runelite.client.eventbus.EventBus;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.events.ConfigChanged;
+import net.runelite.client.events.PluginMessage;
 import net.runelite.client.game.SpriteManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
-import net.runelite.client.util.Text;
 
-@Slf4j
 @PluginDescriptor(
 	name = "Portal Nexus Grid",
 	description = "Shows every Portal Nexus teleport at once in a grid, grouped by spellbook and sorted A-Z",
-	tags = {"poh", "house", "portal", "nexus", "teleport", "grid", "spellbook"}
+	tags = {"poh", "house", "portal", "nexus", "teleport", "scry", "grid", "spellbook", "wilderness"},
+	conflicts = "Nexus Map"
 )
 public class PortalNexusGridPlugin extends Plugin
 {
@@ -53,7 +52,6 @@ public class PortalNexusGridPlugin extends Plugin
 	/** Vanilla widgets replaced by the grid. The key listener layers must stay visible. */
 	private static final int[] REPLACED_WIDGETS = {
 		InterfaceID.TelenexusTeleport.NEXUS_MODEL,
-		InterfaceID.TelenexusTeleport.SCRY_PORTAL,
 		InterfaceID.TelenexusTeleport.LIST_1_RECT2,
 		InterfaceID.TelenexusTeleport.SCROLLING1,
 		InterfaceID.TelenexusTeleport.SCROLLBAR1,
@@ -69,54 +67,15 @@ public class PortalNexusGridPlugin extends Plugin
 		{InterfaceID.TelenexusTeleport.EXTRAS, InterfaceID.TelenexusTeleport.GFX2, InterfaceID.TelenexusTeleport.EXTRA_KEY_LISTENERS},
 	};
 
-	private static final Pattern KEY_AND_NAME = Pattern.compile("^\\s*(\\S{1,3})\\s*:\\s*(.+)$");
-	private static final Pattern BRACKETED_SUFFIX = Pattern.compile("\\s*\\([^)]*\\)\\s*$");
-
-	/** Destinations inside the Wilderness, by original spell name and by place name. */
-	private static final Pattern WILDERNESS = Pattern.compile(
-		"annakarl|demonic ruins|carr?all?ang[ae]r|graveyard of shadows|dareeyak|crazy arch"
-			+ "|ghorrock|frozen waste|cemetery|ice plateau",
-		Pattern.CASE_INSENSITIVE);
-
-	/** Used in place of names that are too wide for their column: the first one that fits. */
-	private static final Map<String, List<String>> ABBREVIATIONS = Map.ofEntries(
-		Map.entry("Civitas illa Fortis", List.of("Civitas Fortis", "Civitas")),
-		Map.entry("Grand Exchange", List.of("Grand Exch.")),
-		Map.entry("Kourend Castle", List.of("Kourend")),
-		Map.entry("Crazy Archaeologist", List.of("Crazy Arch.")),
-		Map.entry("Demonic Ruins", List.of("Demon Ruins")),
-		Map.entry("Edgeville Dungeon", List.of("Edgeville Dung.", "Edge Dung.")),
-		Map.entry("Frozen Waste Plateau", List.of("Frozen Waste")),
-		Map.entry("Graveyard of Shadows", List.of("Graveyard")),
-		Map.entry("Barbarian Outpost", List.of("Barb. Outpost", "Barbarian")),
-		Map.entry("Waterbirth Island", List.of("Waterbirth")),
-		Map.entry("Ape Atoll Dungeon", List.of("Ape Atoll Dung.", "Ape Dungeon")),
-		Map.entry("Arceuus Library", List.of("Arc. Library")),
-		Map.entry("Draynor Manor", List.of("Draynor")),
-		Map.entry("Fenkenstrain's Castle", List.of("Fenkenstrain")),
-		Map.entry("Fenken' Castle", List.of("Fenkenstrain")),
-		Map.entry("Harmony Island", List.of("Harmony")),
-		Map.entry("Salve Graveyard", List.of("Salve Grave")),
-		Map.entry("West Ardougne", List.of("West Ardy")));
-
-	// Layout, in interface pixels relative to the window frame
-	private static final int COLUMNS = 4;
-	private static final int AREA_X = 7;
-	private static final int AREA_Y = 35;
-	private static final int AREA_RIGHT_PAD = 7;
-	private static final int AREA_BOTTOM_PAD = 8;
-	private static final int GAP = 4;
-	private static final int PAD = 3;
-	private static final int HEADER_H = 15;
-	private static final int MAX_ROW_H = 20;
-	private static final int MIN_ROW_H = 10;
-
 	// Teleport/Scry buttons in the window header, left of the title
 	private static final int TOGGLE_Y = 7;
 	private static final int TOGGLE_H = 18;
 	private static final int TELEPORT_BUTTON_W = 72;
 	private static final int SCRY_BUTTON_X = 82;
 	private static final int SCRY_BUTTON_W = 48;
+	/** The "scry house portal" link, between the title and the close button. */
+	private static final int SCRY_HOUSE_X = 335;
+	private static final int SCRY_HOUSE_W = 115;
 
 	// Colours, matched to the Ornate Jewellery Box
 	private static final int PANEL_FILL = 0x3e372d;
@@ -127,12 +86,21 @@ public class PortalNexusGridPlugin extends Plugin
 	private static final int LOCKED_COLOR = 0x7a7a7a;
 	private static final int HOVER_FILL = 0xffffff;
 	private static final int HOVER_OPACITY = 220; // 0 = opaque, 255 = invisible
+	/** Shortest Path's own default highlight color. */
+	static final int ROUTE_COLOR = 0x00ffff;
+	private static final int ROUTE_OPACITY = 170;
+
+	/** How many times to ask Shortest Path again if it drops a question to work out a new path. */
+	private static final int ROUTE_RETRIES = 3;
 
 	@Inject
 	private Client client;
 
 	@Inject
 	private ClientThread clientThread;
+
+	@Inject
+	private EventBus eventBus;
 
 	@Inject
 	private SpriteManager spriteManager;
@@ -142,8 +110,15 @@ public class PortalNexusGridPlugin extends Plugin
 
 	private final List<Widget> created = new ArrayList<>();
 	private final Map<Integer, Boolean> hiddenBefore = new LinkedHashMap<>();
-	/** Undoes the changes made to move the mode buttons into the header. */
-	private final List<Runnable> toggleRestore = new ArrayList<>();
+	/** Undoes the changes made to move the mode buttons and scry link into the header. */
+	private final List<Runnable> headerRestore = new ArrayList<>();
+	/** The hidden highlight of each row, shown when Shortest Path's path uses it. */
+	private final Map<DestinationIcon, List<Widget>> routeHighlights = new EnumMap<>(DestinationIcon.class);
+	/** The destination Shortest Path's path uses, or null. */
+	private DestinationIcon routeStop;
+	private String routeRequestId;
+	private int routeRequests;
+	private int routeRetries;
 	private int sourceSignature;
 	private boolean built;
 
@@ -157,13 +132,21 @@ public class PortalNexusGridPlugin extends Plugin
 	protected void startUp()
 	{
 		spriteManager.addSpriteOverrides(DestinationIcon.values());
-		clientThread.invokeLater(this::build);
+		clientThread.invokeLater(() ->
+		{
+			build();
+			requestRoute();
+		});
 	}
 
 	@Override
 	protected void shutDown()
 	{
-		clientThread.invokeLater(this::teardown);
+		clientThread.invokeLater(() ->
+		{
+			teardown();
+			routeRequestId = null;
+		});
 		spriteManager.removeSpriteOverrides(DestinationIcon.values());
 	}
 
@@ -173,12 +156,13 @@ public class PortalNexusGridPlugin extends Plugin
 		if (event.getGroupId() == InterfaceID.TELENEXUS_TELEPORT)
 		{
 			// Fresh interface: old widgets are gone.
-			created.clear();
-			hiddenBefore.clear();
-			toggleRestore.clear();
-			built = false;
+			forgetWidgets();
 			// Let the game's load scripts finish filling the list first.
-			clientThread.invokeLater(this::build);
+			clientThread.invokeLater(() ->
+			{
+				build();
+				requestRoute();
+			});
 		}
 	}
 
@@ -191,6 +175,7 @@ public class PortalNexusGridPlugin extends Plugin
 			{
 				teardown();
 				build();
+				requestRoute();
 			});
 		}
 	}
@@ -199,9 +184,9 @@ public class PortalNexusGridPlugin extends Plugin
 	public void onScriptPostFired(ScriptPostFired event)
 	{
 		// The game recreates the mode buttons at their old positions whenever the mode changes.
-		if (event.getScriptId() == PROC_TELENEXUS_OPTIONS && !toggleRestore.isEmpty())
+		if (event.getScriptId() == PROC_TELENEXUS_OPTIONS && !headerRestore.isEmpty())
 		{
-			layoutToggleButtons();
+			layoutHeaderControls();
 		}
 	}
 
@@ -216,10 +201,7 @@ public class PortalNexusGridPlugin extends Plugin
 		if (client.getWidget(InterfaceID.TelenexusTeleport.FRAME) == null)
 		{
 			// Interface closed
-			created.clear();
-			hiddenBefore.clear();
-			toggleRestore.clear();
-			built = false;
+			forgetWidgets();
 			return;
 		}
 
@@ -230,6 +212,75 @@ public class PortalNexusGridPlugin extends Plugin
 			teardown();
 			build();
 		}
+	}
+
+	private void forgetWidgets()
+	{
+		created.clear();
+		hiddenBefore.clear();
+		headerRestore.clear();
+		routeHighlights.clear();
+		routeStop = null;
+		routeRequestId = null;
+		built = false;
+	}
+
+	/** Asks Shortest Path, if it's running, for the path it's showing. The answer is a plugin message. */
+	private void requestRoute()
+	{
+		routeRetries = 0;
+		routeRequestId = null;
+		setRouteStop(null);
+		if (built && config.highlightRoute())
+		{
+			askForTarget();
+		}
+	}
+
+	private void askForTarget()
+	{
+		// A new id each time, so late answers to old questions are ignored
+		routeRequestId = "portalnexusgrid-" + ++routeRequests;
+		eventBus.post(new PluginMessage(ShortestPathRoute.NAMESPACE, ShortestPathRoute.GET_TARGET,
+			Map.of("id", routeRequestId)));
+	}
+
+	@Subscribe
+	public void onPluginMessage(PluginMessage event)
+	{
+		final Map<String, Object> data = event.getData();
+		if (routeRequestId == null || data == null || !ShortestPathRoute.NAMESPACE.equals(event.getNamespace())
+			|| !routeRequestId.equals(data.get("id")))
+		{
+			return;
+		}
+
+		// Our own questions come back here too, and are ignored
+		if (ShortestPathRoute.CURRENT_TARGET.equals(event.getName()))
+		{
+			final Map<String, Object> query = ShortestPathRoute.query(routeRequestId, data);
+			if (query != null)
+			{
+				eventBus.post(new PluginMessage(ShortestPathRoute.NAMESPACE, ShortestPathRoute.QUERY, query));
+			}
+		}
+		else if (ShortestPathRoute.RESULT.equals(event.getName()))
+		{
+			if (!ShortestPathRoute.isCancelled(data))
+			{
+				setRouteStop(ShortestPathRoute.nexusStop(data));
+			}
+			else if (routeRetries++ < ROUTE_RETRIES)
+			{
+				askForTarget();
+			}
+		}
+	}
+
+	private void setRouteStop(DestinationIcon stop)
+	{
+		routeStop = stop;
+		routeHighlights.forEach((icon, widgets) -> widgets.forEach(w -> w.setHidden(icon != stop)));
 	}
 
 	private void build()
@@ -256,7 +307,8 @@ public class PortalNexusGridPlugin extends Plugin
 		{
 			list.sort(Comparator.comparing(d -> d.displayName.toLowerCase(Locale.ROOT)));
 		}
-		final List<Spellbook> sections = new ArrayList<>(groups.keySet());
+		final Map<Spellbook, Integer> rowCounts = new EnumMap<>(Spellbook.class);
+		groups.forEach((book, list) -> rowCounts.put(book, list.size()));
 
 		// Hide the vanilla list (and optionally the mode toggle)
 		hideVanilla(REPLACED_WIDGETS);
@@ -264,30 +316,23 @@ public class PortalNexusGridPlugin extends Plugin
 		{
 			hideVanilla(MODE_TOGGLE_WIDGETS);
 		}
-		else
-		{
-			moveToggleToHeader();
-		}
+		moveControlsToHeader();
 
-		final int areaW = frame.getWidth() - AREA_X - AREA_RIGHT_PAD;
-		final int areaH = frame.getHeight() - AREA_Y - AREA_BOTTOM_PAD;
-		final int cols = Math.min(COLUMNS, sections.size());
-		final int colW = (areaW - (cols - 1) * GAP) / cols;
-
-		final Layout layout = bestLayout(sections, groups, cols, areaH);
-		final boolean small = layout.rowH < 14;
+		final GridLayout layout = GridLayout.fit(rowCounts, frame.getWidth(), frame.getHeight());
+		final int colW = layout.columnWidth;
+		final boolean small = layout.rowHeight < 14;
 
 		final String action = client.getVarbitValue(VARBIT_NEXUS_MODE) == 1 ? "Scry" : "Teleport";
 
-		for (int c = 0; c < cols; c++)
+		for (int c = 0; c < layout.columns.size(); c++)
 		{
-			final int x = AREA_X + c * (colW + GAP);
-			int y = AREA_Y;
+			final int x = layout.columnX(c);
+			int y = GridLayout.AREA_Y;
 
 			for (Spellbook book : layout.columns.get(c))
 			{
 				final List<Destination> rows = groups.get(book);
-				final int panelH = PAD + HEADER_H + 1 + rows.size() * layout.rowH + PAD;
+				final int panelH = layout.panelHeight(rows.size());
 
 				final Widget panel = make(frame, WidgetType.RECTANGLE, x, y, colW, panelH);
 				panel.setFilled(true);
@@ -297,7 +342,7 @@ public class PortalNexusGridPlugin extends Plugin
 				border.setFilled(false);
 				border.setTextColor(PANEL_BORDER);
 
-				final Widget header = make(frame, WidgetType.TEXT, x, y + PAD, colW, HEADER_H);
+				final Widget header = make(frame, WidgetType.TEXT, x, y + GridLayout.PAD, colW, GridLayout.HEADER_H);
 				header.setText(book.title);
 				header.setFontId(FontID.BOLD_12);
 				header.setTextColor(book.color);
@@ -305,18 +350,20 @@ public class PortalNexusGridPlugin extends Plugin
 				header.setXTextAlignment(WidgetTextAlignment.CENTER);
 				header.setYTextAlignment(WidgetTextAlignment.CENTER);
 
-				final Widget rule = make(frame, WidgetType.RECTANGLE, x + PAD, y + PAD + HEADER_H, colW - 2 * PAD, 1);
+				final Widget rule = make(frame, WidgetType.RECTANGLE, x + GridLayout.PAD,
+					y + GridLayout.PAD + GridLayout.HEADER_H, colW - 2 * GridLayout.PAD, 1);
 				rule.setFilled(true);
 				rule.setTextColor(PANEL_BORDER);
 
-				int rowY = y + PAD + HEADER_H + 1;
+				int rowY = y + GridLayout.PAD + GridLayout.HEADER_H + 1;
 				for (Destination d : rows)
 				{
-					addRow(frame, d, x + PAD, rowY, colW - 2 * PAD, layout.rowH, small, action);
-					rowY += layout.rowH;
+					addRow(frame, d, x + GridLayout.PAD, rowY, colW - 2 * GridLayout.PAD, layout.rowHeight,
+						small, action);
+					rowY += layout.rowHeight;
 				}
 
-				y += panelH + GAP;
+				y += panelH + GridLayout.GAP;
 			}
 		}
 
@@ -331,6 +378,19 @@ public class PortalNexusGridPlugin extends Plugin
 
 	private void addRow(Widget frame, Destination d, int x, int y, int w, int h, boolean small, String action)
 	{
+		final Widget routeFill = make(frame, WidgetType.RECTANGLE, x, y, w, h);
+		routeFill.setFilled(true);
+		routeFill.setTextColor(ROUTE_COLOR);
+		routeFill.setOpacity(ROUTE_OPACITY);
+		final Widget routeBorder = make(frame, WidgetType.RECTANGLE, x, y, w, h);
+		routeBorder.setFilled(false);
+		routeBorder.setTextColor(ROUTE_COLOR);
+		for (Widget highlight : List.of(routeFill, routeBorder))
+		{
+			highlight.setHidden(d.icon == DestinationIcon.UNKNOWN || d.icon != routeStop);
+			routeHighlights.computeIfAbsent(d.icon, k -> new ArrayList<>()).add(highlight);
+		}
+
 		// Full-width hit box doubles as the hover highlight
 		final Widget hit = make(frame, WidgetType.RECTANGLE, x, y, w, h);
 		hit.setFilled(true);
@@ -348,12 +408,13 @@ public class PortalNexusGridPlugin extends Plugin
 		}
 
 		final Widget label = make(frame, WidgetType.TEXT, textX, y, x + w - textX, h);
-		final String keyPrefix = config.showHotkeys() && d.key != null
-			? "<col=ffffff>" + d.key + "</col>: "
-			: "";
 		label.setFontId(small ? FontID.PLAIN_11 : FontID.PLAIN_12);
-		// 1px spare for the text shadow
-		label.setText(keyPrefix + fit(label.getFont(), Text.removeTags(keyPrefix), d.displayName, x + w - textX - 1));
+		final FontTypeFace font = label.getFont();
+		final ToIntFunction<String> measure = text -> font == null ? 0 : font.getTextWidth(text);
+		final int space = x + w - textX - 1; // 1px spare for the text shadow
+		final String prefix = RowText.keyPrefix(config.showHotkeys() ? d.key : null, space, measure);
+		label.setText((prefix.isEmpty() ? "" : "<col=ffffff>" + d.key + "</col>: ")
+			+ RowText.fit(prefix, d.displayName, space, measure));
 		final int nameColor = d.wilderness && config.redWilderness() ? WILDERNESS_COLOR : NAME_COLOR;
 		label.setTextColor(d.available ? nameColor : LOCKED_COLOR);
 		label.setTextShadowed(true);
@@ -382,34 +443,6 @@ public class PortalNexusGridPlugin extends Plugin
 		});
 	}
 
-	/**
-	 * Shortens a name if it, plus the prefix before it, is wider than the space available:
-	 * to an abbreviation if it has one that fits, otherwise by cutting it off with "...".
-	 */
-	private static String fit(FontTypeFace font, String prefix, String name, int width)
-	{
-		if (font == null || font.getTextWidth(prefix + name) <= width)
-		{
-			return name;
-		}
-		for (String abbreviation : ABBREVIATIONS.getOrDefault(name, List.of()))
-		{
-			if (font.getTextWidth(prefix + abbreviation) <= width)
-			{
-				return abbreviation;
-			}
-		}
-		for (int end = name.length() - 1; end > 0; end--)
-		{
-			final String shortened = name.substring(0, end).trim() + "...";
-			if (font.getTextWidth(prefix + shortened) <= width)
-			{
-				return shortened;
-			}
-		}
-		return name;
-	}
-
 	private void trigger(Destination d)
 	{
 		// Same trick as Nexus Map: run the row's own key listener, so the game does the teleport.
@@ -426,6 +459,7 @@ public class PortalNexusGridPlugin extends Plugin
 			w.setHidden(true);
 		}
 		created.clear();
+		routeHighlights.clear();
 
 		for (Map.Entry<Integer, Boolean> e : hiddenBefore.entrySet())
 		{
@@ -437,10 +471,10 @@ public class PortalNexusGridPlugin extends Plugin
 		}
 		hiddenBefore.clear();
 
-		if (!toggleRestore.isEmpty())
+		if (!headerRestore.isEmpty())
 		{
-			toggleRestore.forEach(Runnable::run);
-			toggleRestore.clear();
+			headerRestore.forEach(Runnable::run);
+			headerRestore.clear();
 			// Have the game redraw its buttons in their normal places
 			client.runScript(SCRIPT_TELENEXUS_OPTIONS,
 				InterfaceID.TelenexusTeleport.OPTIONS_LAYER, InterfaceID.TelenexusTeleport.SCRY_PORTAL);
@@ -449,19 +483,24 @@ public class PortalNexusGridPlugin extends Plugin
 	}
 
 	/**
-	 * Moves the game's own Teleport/Scry buttons into the window header. The real widgets are
-	 * kept, rather than drawing new ones, because the server has to see the click on them.
+	 * Moves the game's own Teleport/Scry buttons and "scry house portal" link into the window
+	 * header. The real widgets are kept, rather than drawing new ones, because the server has
+	 * to see the click on them.
 	 */
-	private void moveToggleToHeader()
+	private void moveControlsToHeader()
 	{
 		final Widget content = client.getWidget(InterfaceID.TelenexusTeleport.CONTENT);
 		final Widget box = client.getWidget(InterfaceID.TelenexusTeleport.OPTIONS_FRAME);
 		final Widget layer = client.getWidget(InterfaceID.TelenexusTeleport.OPTIONS_LAYER);
-		if (content == null || box == null || layer == null)
+		final Widget scryHouse = client.getWidget(InterfaceID.TelenexusTeleport.SCRY_PORTAL);
+		if (content == null || box == null || layer == null || scryHouse == null)
 		{
 			return;
 		}
 
+		saveGeometry(scryHouse);
+		final int scryAlignment = scryHouse.getXTextAlignment();
+		headerRestore.add(() -> scryHouse.setXTextAlignment(scryAlignment));
 		saveGeometry(content);
 		saveGeometry(box);
 		saveGeometry(layer);
@@ -488,7 +527,7 @@ public class PortalNexusGridPlugin extends Plugin
 				if (w != null && !w.isSelfHidden())
 				{
 					w.setHidden(true);
-					toggleRestore.add(() -> w.setHidden(false));
+					headerRestore.add(() -> w.setHidden(false));
 				}
 			}
 		}
@@ -499,10 +538,10 @@ public class PortalNexusGridPlugin extends Plugin
 		layer.setOriginalHeight(0);
 		layer.revalidate();
 
-		layoutToggleButtons();
+		layoutHeaderControls();
 	}
 
-	private void layoutToggleButtons()
+	private void layoutHeaderControls()
 	{
 		final Widget layer = client.getWidget(InterfaceID.TelenexusTeleport.OPTIONS_LAYER);
 		if (layer == null)
@@ -512,6 +551,19 @@ public class PortalNexusGridPlugin extends Plugin
 		// Children: 0 and 1 are the radio buttons, 2 and 3 their clickable labels
 		layoutToggleButton(layer.getChild(0), layer.getChild(2), "Teleport", 0, TELEPORT_BUTTON_W);
 		layoutToggleButton(layer.getChild(1), layer.getChild(3), "Scry", SCRY_BUTTON_X, SCRY_BUTTON_W);
+
+		// The game blanks this link in Teleport mode
+		final Widget scryHouse = client.getWidget(InterfaceID.TelenexusTeleport.SCRY_PORTAL);
+		if (scryHouse != null)
+		{
+			scryHouse.setText(client.getVarbitValue(VARBIT_NEXUS_MODE) == 1 ? "Scry house portal" : "");
+			scryHouse.setXTextAlignment(WidgetTextAlignment.RIGHT);
+			scryHouse.setOriginalX(SCRY_HOUSE_X);
+			scryHouse.setOriginalY(TOGGLE_Y);
+			scryHouse.setOriginalWidth(SCRY_HOUSE_W);
+			scryHouse.setOriginalHeight(TOGGLE_H);
+			scryHouse.revalidate();
+		}
 	}
 
 	private static void layoutToggleButton(Widget radio, Widget label, String text, int x, int width)
@@ -548,7 +600,7 @@ public class PortalNexusGridPlugin extends Plugin
 		final int yMode = w.getYPositionMode();
 		final int widthMode = w.getWidthMode();
 		final int heightMode = w.getHeightMode();
-		toggleRestore.add(() ->
+		headerRestore.add(() ->
 		{
 			w.setXPositionMode(xMode);
 			w.setYPositionMode(yMode);
@@ -606,19 +658,10 @@ public class PortalNexusGridPlugin extends Plugin
 					continue;
 				}
 
-				final String raw = Text.removeTags(text.getText() == null ? "" : text.getText()).trim();
-				if (raw.isEmpty())
+				final RowText row = RowText.parse(text.getText());
+				if (row == null)
 				{
 					continue;
-				}
-
-				String key = null;
-				String name = raw;
-				final Matcher m = KEY_AND_NAME.matcher(raw);
-				if (m.matches())
-				{
-					key = m.group(1);
-					name = m.group(2).trim();
 				}
 
 				final int index = text.getIndex();
@@ -629,13 +672,9 @@ public class PortalNexusGridPlugin extends Plugin
 				// Menu removes them all. Locked alternate rows are hidden, so were skipped above.
 				final boolean available = listener != null;
 
-				final String displayName = config.shortNames()
-					? BRACKETED_SUFFIX.matcher(name).replaceAll("")
-					: name;
-
-				out.add(new Destination(displayName.isEmpty() ? name : displayName, key, DestinationIcon.of(name),
-					Spellbook.classify(spriteId, name), ids[2], index, available,
-					WILDERNESS.matcher(name).find()));
+				out.add(new Destination(config.shortNames() ? row.shortName() : row.name, row.key,
+					DestinationIcon.of(row.name), Spellbook.classify(spriteId, row.name), ids[2], index, available,
+					row.isWilderness()));
 			}
 		}
 		return out;
@@ -662,92 +701,6 @@ public class PortalNexusGridPlugin extends Plugin
 			}
 		}
 		return hash;
-	}
-
-	/**
-	 * Tries every way of putting the sections into columns (at most 4^5) and keeps the one
-	 * with the biggest rows, preferring spellbook order left to right on ties.
-	 */
-	private static Layout bestLayout(List<Spellbook> sections, Map<Spellbook, List<Destination>> groups,
-		int cols, int areaH)
-	{
-		final int n = sections.size();
-		final int[] assign = new int[n];
-		Layout best = null;
-		int bestInversions = Integer.MAX_VALUE;
-
-		final int total = (int) Math.pow(cols, n);
-		for (int code = 0; code < total; code++)
-		{
-			int rest = code;
-			final int[] rows = new int[cols];
-			final int[] count = new int[cols];
-			for (int i = 0; i < n; i++)
-			{
-				assign[i] = rest % cols;
-				rest /= cols;
-				rows[assign[i]] += groups.get(sections.get(i)).size();
-				count[assign[i]]++;
-			}
-
-			boolean allUsed = true;
-			int rowH = MAX_ROW_H;
-			for (int c = 0; c < cols; c++)
-			{
-				if (count[c] == 0)
-				{
-					allUsed = false;
-					break;
-				}
-				final int fixed = count[c] * (2 * PAD + HEADER_H + 1) + (count[c] - 1) * GAP;
-				rowH = Math.min(rowH, (areaH - fixed) / rows[c]);
-			}
-			if (!allUsed)
-			{
-				continue;
-			}
-			rowH = Math.max(rowH, MIN_ROW_H);
-
-			int inversions = 0;
-			for (int i = 0; i < n; i++)
-			{
-				for (int j = i + 1; j < n; j++)
-				{
-					if (assign[i] > assign[j])
-					{
-						inversions++;
-					}
-				}
-			}
-
-			if (best == null || rowH > best.rowH || (rowH == best.rowH && inversions < bestInversions))
-			{
-				final List<List<Spellbook>> columns = new ArrayList<>();
-				for (int c = 0; c < cols; c++)
-				{
-					columns.add(new ArrayList<>());
-				}
-				for (int i = 0; i < n; i++)
-				{
-					columns.get(assign[i]).add(sections.get(i));
-				}
-				best = new Layout(columns, rowH);
-				bestInversions = inversions;
-			}
-		}
-		return best;
-	}
-
-	private static final class Layout
-	{
-		final List<List<Spellbook>> columns;
-		final int rowH;
-
-		Layout(List<List<Spellbook>> columns, int rowH)
-		{
-			this.columns = columns;
-			this.rowH = rowH;
-		}
 	}
 
 	private static final class Destination

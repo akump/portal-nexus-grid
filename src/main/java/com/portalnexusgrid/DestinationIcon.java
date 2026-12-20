@@ -10,6 +10,9 @@ import net.runelite.client.game.SpriteOverride;
  */
 enum DestinationIcon implements SpriteOverride
 {
+	// First, since Shortest Path adds the place, as "Respawn Portal: Lumbridge"
+	RESPAWN("respawn"),
+
 	// Arceuus
 	APE_ATOLL_DUNGEON("ape atoll dungeon"),
 	ARCEUUS_LIBRARY("arceuus library"),
@@ -61,7 +64,8 @@ enum DestinationIcon implements SpriteOverride
 	// Other
 	LAST_BOAT("last boat"),
 	BOAT("boat"),
-	RESPAWN("respawn"),
+	TROLL_STRONGHOLD("troll stronghold"),
+	WEISS("weiss"),
 	UNKNOWN;
 
 	/** Width and height of every icon. */
