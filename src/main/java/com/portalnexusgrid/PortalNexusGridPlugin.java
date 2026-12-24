@@ -4,6 +4,7 @@ import com.google.inject.Provides;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -13,7 +14,10 @@ import javax.inject.Inject;
 import net.runelite.api.Client;
 import net.runelite.api.FontID;
 import net.runelite.api.FontTypeFace;
+import net.runelite.api.MenuAction;
+import net.runelite.api.MenuEntry;
 import net.runelite.api.events.ClientTick;
+import net.runelite.api.events.MenuEntryAdded;
 import net.runelite.api.events.ScriptPostFired;
 import net.runelite.api.events.WidgetLoaded;
 import net.runelite.api.gameval.InterfaceID;
@@ -41,8 +45,6 @@ import net.runelite.client.plugins.PluginDescriptor;
 )
 public class PortalNexusGridPlugin extends Plugin
 {
-	/** Fires a widget's key listener, so a click behaves exactly like pressing that row's hotkey. */
-	private static final int SCRIPT_TRIGGER_KEY = 1437;
 	/** Redraws the Teleport/Scry buttons: the proc itself, and the client script that wraps it. */
 	private static final int PROC_TELENEXUS_OPTIONS = 2680;
 	private static final int SCRIPT_TELENEXUS_OPTIONS = 2679;
@@ -115,6 +117,8 @@ public class PortalNexusGridPlugin extends Plugin
 	private PortalNexusGridConfig config;
 
 	private final List<Widget> created = new ArrayList<>();
+	/** The destination of each clickable row, by the index of its hit box in the window frame. */
+	private final Map<Integer, Destination> rowsByIndex = new HashMap<>();
 	private final Map<Integer, Boolean> hiddenBefore = new LinkedHashMap<>();
 	/** Undoes the changes made to move the mode buttons and scry link into the header. */
 	private final List<Runnable> headerRestore = new ArrayList<>();
@@ -163,10 +167,12 @@ public class PortalNexusGridPlugin extends Plugin
 		{
 			// Fresh interface: old widgets are gone.
 			forgetWidgets();
-			// Let the game's load scripts finish filling the list first.
+			// The game's load script has already filled the list, so build now. Waiting for the
+			// next tick would show the vanilla list for a frame.
+			build();
 			clientThread.invokeLater(() ->
 			{
-				build();
+				build(); // does nothing if the grid is already there
 				requestRoute();
 			});
 		}
@@ -225,6 +231,7 @@ public class PortalNexusGridPlugin extends Plugin
 	private void forgetWidgets()
 	{
 		created.clear();
+		rowsByIndex.clear();
 		hiddenBefore.clear();
 		headerRestore.clear();
 		routeHighlights.clear();
@@ -442,7 +449,10 @@ public class PortalNexusGridPlugin extends Plugin
 		hit.setAction(0, action);
 		hit.setHasListener(true);
 		hit.setNoClickThrough(true);
-		hit.setOnOpListener((JavaScriptCallback) ev -> trigger(d));
+		// The client only offers the op if there's a listener. It never runs, because
+		// onMenuEntryAdded turns the entry into the game's own action.
+		hit.setOnOpListener((JavaScriptCallback) ev -> { });
+		rowsByIndex.put(hit.getIndex(), d);
 		hit.setOnMouseOverListener((JavaScriptCallback) ev ->
 		{
 			hit.setOpacity(HOVER_OPACITY);
@@ -455,13 +465,27 @@ public class PortalNexusGridPlugin extends Plugin
 		});
 	}
 
-	private void trigger(Destination d)
+	/**
+	 * Turns a row's menu entry into the "continue" on the game's own key listener that the row's
+	 * hotkey sends, so choosing it is an ordinary click that the client sends itself.
+	 */
+	@Subscribe
+	public void onMenuEntryAdded(MenuEntryAdded event)
 	{
-		// Same trick as Nexus Map: run the row's own key listener, so the game does the teleport.
-		clientThread.invokeLater(() -> client.createScriptEventBuilder(SCRIPT_TRIGGER_KEY, d.keyLayerId, d.childIndex)
-			.build()
-			.setCanSendPackets(true)
-			.run());
+		final MenuEntry entry = event.getMenuEntry();
+		if (entry.getType() != MenuAction.CC_OP || entry.getParam1() != InterfaceID.TelenexusTeleport.FRAME)
+		{
+			return;
+		}
+
+		final Destination d = rowsByIndex.get(entry.getParam0());
+		if (d != null)
+		{
+			entry.setType(MenuAction.WIDGET_CONTINUE)
+				.setParam0(d.childIndex)
+				.setParam1(d.keyLayerId)
+				.setIdentifier(0);
+		}
 	}
 
 	private void teardown()
@@ -471,6 +495,7 @@ public class PortalNexusGridPlugin extends Plugin
 			w.setHidden(true);
 		}
 		created.clear();
+		rowsByIndex.clear();
 		routeHighlights.clear();
 
 		for (Map.Entry<Integer, Boolean> e : hiddenBefore.entrySet())
