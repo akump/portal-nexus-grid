@@ -1,6 +1,7 @@
 package com.portalnexusgrid;
 
 import com.google.inject.Provides;
+import java.awt.Color;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -9,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 import javax.inject.Inject;
 import net.runelite.api.Client;
@@ -36,6 +38,7 @@ import net.runelite.client.events.PluginMessage;
 import net.runelite.client.game.SpriteManager;
 import net.runelite.client.plugins.Plugin;
 import net.runelite.client.plugins.PluginDescriptor;
+import net.runelite.client.util.ColorUtil;
 
 @PluginDescriptor(
 	name = "Portal Nexus Grid",
@@ -81,14 +84,14 @@ public class PortalNexusGridPlugin extends Plugin
 	private static final int SCRY_HOUSE_X = 335;
 	private static final int SCRY_HOUSE_W = 112;
 
-	// Colours, matched to the Ornate Jewellery Box
-	private static final int PANEL_FILL = 0x3e372d;
-	private static final int PANEL_BORDER = 0x100e0b;
+	// Default colors, matched to the Ornate Jewellery Box
+	static final int PANEL_FILL = 0x3e372d;
+	static final int PANEL_BORDER = 0x100e0b;
 	private static final int BUTTON_FILL = 0x5a4f40;
 	private static final int BUTTON_HOVER_FILL = 0x6e6150;
 	private static final int BUTTON_LIGHT_EDGE = 0x84765f;
 	private static final int BUTTON_DARK_EDGE = 0x3a3229;
-	private static final int NAME_COLOR = 0xff981f;
+	static final int NAME_COLOR = 0xff981f;
 	private static final int WILDERNESS_COLOR = 0xff4040;
 	private static final int HOVER_TEXT_COLOR = 0xffffff;
 	private static final int LOCKED_COLOR = 0x7a7a7a;
@@ -353,13 +356,10 @@ public class PortalNexusGridPlugin extends Plugin
 				final List<Destination> rows = groups.get(book);
 				final int panelH = layout.panelHeight(rows.size());
 
-				final Widget panel = make(frame, WidgetType.RECTANGLE, x, y, colW, panelH);
-				panel.setFilled(true);
-				panel.setTextColor(PANEL_FILL);
-
-				final Widget border = make(frame, WidgetType.RECTANGLE, x, y, colW, panelH);
-				border.setFilled(false);
-				border.setTextColor(PANEL_BORDER);
+				if (config.showPanels())
+				{
+					addPanel(frame, x, y, colW, panelH);
+				}
 
 				final Widget header = make(frame, WidgetType.TEXT, x, y + GridLayout.PAD, colW, GridLayout.HEADER_H);
 				header.setText(book.title);
@@ -368,11 +368,6 @@ public class PortalNexusGridPlugin extends Plugin
 				header.setTextShadowed(true);
 				header.setXTextAlignment(WidgetTextAlignment.CENTER);
 				header.setYTextAlignment(WidgetTextAlignment.CENTER);
-
-				final Widget rule = make(frame, WidgetType.RECTANGLE, x + GridLayout.PAD,
-					y + GridLayout.PAD + GridLayout.HEADER_H, colW - 2 * GridLayout.PAD, 1);
-				rule.setFilled(true);
-				rule.setTextColor(PANEL_BORDER);
 
 				int rowY = y + GridLayout.PAD + GridLayout.HEADER_H + 1;
 				for (Destination d : rows)
@@ -393,6 +388,39 @@ public class PortalNexusGridPlugin extends Plugin
 
 		sourceSignature = computeSignature();
 		built = true;
+	}
+
+	/** Draws a panel's background and border, and the line under its title. */
+	private void addPanel(Widget frame, int x, int y, int w, int h)
+	{
+		final int ruleX = x + GridLayout.PAD;
+		final int ruleY = y + GridLayout.PAD + GridLayout.HEADER_H;
+		final int ruleW = w - 2 * GridLayout.PAD;
+		if (config.matchResourcePack())
+		{
+			StoneBox.pieces(x, y, w, h).forEach(piece -> sprite(frame, piece));
+			sprite(frame, StoneBox.rule(ruleX, ruleY, ruleW));
+			return;
+		}
+
+		final Color fill = config.panelColor();
+		final Color line = config.borderColor();
+		rectangle(frame, x, y, w, h, fill.getRGB() & 0xffffff).setOpacity(255 - fill.getAlpha());
+		rectangle(frame, x, y, w, h, line.getRGB() & 0xffffff).setFilled(false).setOpacity(255 - line.getAlpha());
+		rectangle(frame, ruleX, ruleY, ruleW, 1, line.getRGB() & 0xffffff).setOpacity(255 - line.getAlpha());
+	}
+
+	private Widget sprite(Widget parent, StoneBox.Piece piece)
+	{
+		final Widget sprite = make(parent, WidgetType.GRAPHIC, piece.x, piece.y, piece.width, piece.height);
+		sprite.setSpriteId(piece.spriteId);
+		sprite.setSpriteTiling(true);
+		return sprite;
+	}
+
+	private int nameColor()
+	{
+		return config.nameColor().getRGB() & 0xffffff;
 	}
 
 	private void addRow(Widget frame, Destination d, int x, int y, int w, int h, boolean small, String action)
@@ -432,9 +460,9 @@ public class PortalNexusGridPlugin extends Plugin
 		final ToIntFunction<String> measure = text -> font == null ? 0 : font.getTextWidth(text);
 		final int space = x + w - textX - 1; // 1px spare for the text shadow
 		final String prefix = RowText.keyPrefix(config.showHotkeys() ? d.key : null, space, measure);
-		label.setText((prefix.isEmpty() ? "" : "<col=ffffff>" + d.key + "</col>: ")
+		label.setText((prefix.isEmpty() ? "" : "<col=" + ColorUtil.colorToHexCode(config.hotkeyColor()) + ">" + d.key + "</col>: ")
 			+ RowText.fit(prefix, d.displayName, space, measure));
-		final int nameColor = d.wilderness && config.redWilderness() ? WILDERNESS_COLOR : NAME_COLOR;
+		final int nameColor = d.wilderness && config.redWilderness() ? WILDERNESS_COLOR : nameColor();
 		label.setTextColor(d.available ? nameColor : LOCKED_COLOR);
 		label.setTextShadowed(true);
 		label.setXTextAlignment(WidgetTextAlignment.LEFT);
@@ -598,7 +626,7 @@ public class PortalNexusGridPlugin extends Plugin
 		if (scryHouse != null)
 		{
 			scryHouse.setText(scry ? "Scry house portal" : "");
-			scryHouse.setTextColor(NAME_COLOR);
+			scryHouse.setTextColor(nameColor());
 			placeScryHouse(scryHouse);
 		}
 
@@ -627,24 +655,61 @@ public class PortalNexusGridPlugin extends Plugin
 		final int w = SCRY_HOUSE_W;
 		final int h = TOGGLE_H;
 
-		final Widget hover = rectangle(frame, x, y, w, h, PANEL_BORDER);
-		rectangle(frame, x + 1, y + 1, w - 2, h - 2, BUTTON_DARK_EDGE);
-		rectangle(frame, x + 1, y + 1, w - 3, h - 3, BUTTON_LIGHT_EDGE);
-		final Widget face = rectangle(frame, x + 2, y + 2, w - 4, h - 4, BUTTON_FILL);
+		if (config.matchResourcePack())
+		{
+			final List<StoneBox.Piece> pieces = StoneBox.pieces(x, y, w, h);
+			final List<Widget> sprites = new ArrayList<>();
+			pieces.forEach(piece -> sprites.add(sprite(frame, piece)));
+			// An invisible hit box, because no one sprite covers the whole button
+			final Widget hover = rectangle(frame, x, y, w, h, 0).setOpacity(255);
+			onHover(hover, hovered ->
+			{
+				for (int i = 0; i < sprites.size(); i++)
+				{
+					final StoneBox.Piece piece = pieces.get(i);
+					sprites.get(i).setSpriteId(hovered ? piece.hoveredSpriteId : piece.spriteId);
+				}
+			});
+			return;
+		}
 
-		hover.setHasListener(true);
-		hover.setOnMouseOverListener((JavaScriptCallback) ev -> colorScryHouse(face, BUTTON_HOVER_FILL, HOVER_TEXT_COLOR));
-		hover.setOnMouseLeaveListener((JavaScriptCallback) ev -> colorScryHouse(face, BUTTON_FILL, NAME_COLOR));
+		// Shades of the panels' color, so the button goes with them. It stays solid if they're see-through.
+		final int base = config.panelColor().getRGB();
+		final Widget hover = rectangle(frame, x, y, w, h, config.borderColor().getRGB() & 0xffffff);
+		rectangle(frame, x + 1, y + 1, w - 2, h - 2, shade(base, BUTTON_DARK_EDGE));
+		rectangle(frame, x + 1, y + 1, w - 3, h - 3, shade(base, BUTTON_LIGHT_EDGE));
+		final Widget face = rectangle(frame, x + 2, y + 2, w - 4, h - 4, shade(base, BUTTON_FILL));
+		onHover(hover, hovered -> face.setTextColor(shade(base, hovered ? BUTTON_HOVER_FILL : BUTTON_FILL)));
 	}
 
-	private void colorScryHouse(Widget face, int fill, int text)
+	/** Runs the given code, and recolors the "scry house portal" text, when the mouse moves onto or off its button. */
+	private void onHover(Widget button, Consumer<Boolean> redraw)
 	{
-		face.setTextColor(fill);
+		button.setHasListener(true);
+		button.setOnMouseOverListener((JavaScriptCallback) ev -> hoverScryHouse(redraw, true));
+		button.setOnMouseLeaveListener((JavaScriptCallback) ev -> hoverScryHouse(redraw, false));
+	}
+
+	private void hoverScryHouse(Consumer<Boolean> redraw, boolean hovered)
+	{
+		redraw.accept(hovered);
 		final Widget scryHouse = client.getWidget(InterfaceID.TelenexusTeleport.SCRY_PORTAL);
 		if (scryHouse != null)
 		{
-			scryHouse.setTextColor(text);
+			scryHouse.setTextColor(hovered ? HOVER_TEXT_COLOR : nameColor());
 		}
+	}
+
+	/** Lightens or darkens a color by as much as the given shade differs from the default panel color. */
+	static int shade(int color, int defaultShade)
+	{
+		int shaded = 0;
+		for (int shift = 16; shift >= 0; shift -= 8)
+		{
+			final int change = (defaultShade >> shift & 0xff) - (PANEL_FILL >> shift & 0xff);
+			shaded |= Math.max(0, Math.min(255, (color >> shift & 0xff) + change)) << shift;
+		}
+		return shaded;
 	}
 
 	private Widget rectangle(Widget parent, int x, int y, int w, int h, int color)

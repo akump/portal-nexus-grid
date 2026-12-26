@@ -12,6 +12,7 @@ per spellbook, each sorted A-Z.
 - **Works with [Shortest Path](https://runelite.net/plugin-hub/show/shortest-path)**: highlights the teleport your
   path goes through.
 - **Optional icons**, one for each destination.
+- **Custom colors**, or match your resource pack.
 
 Names too long for their column are shortened; hover over a row to see the full name.
 
@@ -27,6 +28,15 @@ Names too long for their column are shortened; hover over a row to see the full 
 | Red Wilderness names | On | Show destinations inside the Wilderness in red. |
 | Show icons | Off | Show a small picture of each destination. |
 | Highlight Shortest Path | On | Highlight the destination your Shortest Path path goes through. |
+
+**Colors**
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Match resource pack | Off | Draw the panels with the game's own sprites, so they follow your resource pack or interface style. |
+| Show panels | On | Show the panels' backgrounds and borders. Turn off to leave only the text. |
+| Background, Border | | Colors of the panels, including how see-through they are. Not used with Match resource pack on. |
+| Destinations, Hotkeys | | Colors of the text. Wilderness names stay red unless you turn off Red Wilderness names. |
 
 ## Other plugins
 
